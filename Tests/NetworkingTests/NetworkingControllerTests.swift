@@ -294,7 +294,7 @@ final class NetworkingControllerTests: XCTestCase {
         XCTAssertEqual(refreshes.value, 1)
     }
     
-    func testUnauthorizedRefreshIsAskedOnEachAttemptUntilItSucceeds() async {
+    func testFailedRefreshIsNotAskedAgainOnRetry() async {
         MockURLProtocol.requestHandlers = Array(repeating: unauthorizedResponse, count: 3)
         MockURLProtocol.requestCount = 0
         let refreshes = Counter()
@@ -316,7 +316,7 @@ final class NetworkingControllerTests: XCTestCase {
         }
         
         XCTAssertEqual(MockURLProtocol.requestCount, 3)
-        XCTAssertEqual(refreshes.value, 3)
+        XCTAssertEqual(refreshes.value, 1)
     }
     
     func testUnauthorizedResendKeepsRetryCount() async {
