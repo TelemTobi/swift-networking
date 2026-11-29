@@ -184,7 +184,7 @@ final class NetworkingControllerTests: XCTestCase {
         
         let result: Result<TestResponse, TestError> = await authenticatedController(
             authentications: authentications,
-            refreshAuthentication: { _ in true }
+            refreshAuthentication: { true }
         ).request(testEndpoint)
         
         guard case .success = result else {
@@ -202,7 +202,7 @@ final class NetworkingControllerTests: XCTestCase {
         
         let result: Result<TestResponse, TestError> = await authenticatedController(
             authentications: Counter(),
-            refreshAuthentication: { _ in false }
+            refreshAuthentication: { false }
         ).request(testEndpoint)
         
         guard case .failure = result else {
@@ -219,7 +219,7 @@ final class NetworkingControllerTests: XCTestCase {
         
         let result: Result<TestResponse, TestError> = await authenticatedController(
             authentications: Counter(),
-            refreshAuthentication: { _ in true }
+            refreshAuthentication: { true }
         ).request(testEndpoint)
         
         guard case .failure = result else {
@@ -236,7 +236,7 @@ final class NetworkingControllerTests: XCTestCase {
         
         let result: Result<TestResponse, TestError> = await authenticatedController(
             authentications: Counter(),
-            refreshAuthentication: { _ in true }
+            refreshAuthentication: { true }
         ).request(testEndpoint)
         
         guard case .failure = result else {
@@ -279,7 +279,7 @@ final class NetworkingControllerTests: XCTestCase {
         
         let result: Result<TestResponse, TestError> = await authenticatedController(
             authentications: Counter(),
-            refreshAuthentication: { _ in
+            refreshAuthentication: {
                 refreshes.increment()
                 return true
             }
@@ -304,7 +304,7 @@ final class NetworkingControllerTests: XCTestCase {
         
         let result: Result<TestResponse, TestError> = await authenticatedController(
             authentications: Counter(),
-            refreshAuthentication: { _ in
+            refreshAuthentication: {
                 refreshes.increment()
                 return false
             }
@@ -329,7 +329,7 @@ final class NetworkingControllerTests: XCTestCase {
         
         let result: Result<TestResponse, TestError> = await authenticatedController(
             authentications: Counter(),
-            refreshAuthentication: { _ in
+            refreshAuthentication: {
                 refreshes.increment()
                 return true
             }
@@ -342,24 +342,6 @@ final class NetworkingControllerTests: XCTestCase {
         
         XCTAssertEqual(MockURLProtocol.requestCount, 4)
         XCTAssertEqual(refreshes.value, 1)
-    }
-    
-    func testRefreshAuthenticationReceivesTheFailedRequest() async {
-        MockURLProtocol.requestHandlers = [unauthorizedResponse, successResponse]
-        MockURLProtocol.requestCount = 0
-        
-        let result: Result<TestResponse, TestError> = await authenticatedController(
-            authentications: Counter(),
-            intercept: { $0.setValue("Bearer outdated", forHTTPHeaderField: "Authorization") },
-            refreshAuthentication: { $0.value(forHTTPHeaderField: "Authorization") == "Bearer outdated" }
-        ).request(testEndpoint)
-        
-        guard case .success = result else {
-            XCTFail("Expected the failed request to reach refreshAuthentication, got \(result)")
-            return
-        }
-        
-        XCTAssertEqual(MockURLProtocol.requestCount, 2)
     }
     
     func testRequestMadeWhileRefreshingIsNotRefreshedAgain() async {
@@ -381,7 +363,7 @@ final class NetworkingControllerTests: XCTestCase {
                 return true
             }
             
-            func refreshAuthentication(for request: URLRequest, after error: DecodableError) async -> Bool {
+            func refreshAuthentication(after error: DecodableError) async -> Bool {
                 refreshes.increment()
                 guard let controller else { return false }
                 
@@ -407,7 +389,88 @@ final class NetworkingControllerTests: XCTestCase {
         
         XCTAssertEqual(MockURLProtocol.requestCount, 2)
         XCTAssertEqual(interceptor.refreshes.value, 1)
-        XCTAssertEqual(interceptor.authentications.value, 1)
+        XCTAssertEqual(interceptor.authentications.value, 2)
+    }
+    
+    func testConcurrentUnauthorizedRequestsShareOneRefresh() async {
+        let refreshes = Counter()
+        let refreshedTokens = Counter()
+        let tokenAwareResponse: () throws -> (HTTPURLResponse, Data) = {
+            refreshedTokens.value > .zero ? try self.successResponse() : try self.unauthorizedResponse()
+        }
+        MockURLProtocol.requestHandlers = Array(repeating: tokenAwareResponse, count: 4)
+        MockURLProtocol.requestCount = 0
+        
+        final class SlowRefreshInterceptor: Interceptor {
+            let refreshes: Counter
+            let refreshedTokens: Counter
+            
+            init(refreshes: Counter, refreshedTokens: Counter) {
+                self.refreshes = refreshes
+                self.refreshedTokens = refreshedTokens
+            }
+            
+            func refreshAuthentication(after error: DecodableError) async -> Bool {
+                refreshes.increment()
+                try? await Task.sleep(nanoseconds: 200_000_000)
+                refreshedTokens.increment()
+                return true
+            }
+        }
+        
+        let urlSession = makeEphemeralSession()
+        let authenticationCoordinator = AuthenticationCoordinator()
+        let users = NetworkingController<TestEndpoint, TestError>(
+            urlSession: urlSession,
+            environment: .live,
+            interceptor: SlowRefreshInterceptor(refreshes: refreshes, refreshedTokens: refreshedTokens),
+            authenticationCoordinator: authenticationCoordinator
+        )
+        let posts = NetworkingController<TestEndpoint, TestError>(
+            urlSession: urlSession,
+            environment: .live,
+            interceptor: SlowRefreshInterceptor(refreshes: refreshes, refreshedTokens: refreshedTokens),
+            authenticationCoordinator: authenticationCoordinator
+        )
+        let endpoint = testEndpoint
+        
+        async let usersResult: Result<TestResponse, TestError> = users.request(endpoint)
+        async let postsResult: Result<TestResponse, TestError> = posts.request(endpoint)
+        let results = await [usersResult, postsResult]
+        
+        for result in results {
+            guard case .success = result else {
+                XCTFail("Expected success after the shared refresh, got \(result)")
+                return
+            }
+        }
+        
+        XCTAssertEqual(refreshes.value, 1)
+    }
+    
+    func testUnauthorizedFromEndpointNotAllowingRefreshIsThrown() async {
+        MockURLProtocol.requestHandlers = [unauthorizedResponse, successResponse]
+        MockURLProtocol.requestCount = 0
+        let refreshes = Counter()
+        
+        var endpoint = testEndpoint
+        endpoint.allowsAuthenticationRefresh = false
+        
+        let result: Result<TestResponse, TestError> = await authenticatedController(
+            authentications: Counter(),
+            refreshAuthentication: {
+                refreshes.increment()
+                return true
+            }
+        ).request(endpoint)
+        
+        guard case .failure = result else {
+            XCTFail("Expected the 401 to be thrown, got \(result)")
+            return
+        }
+        
+        XCTAssertEqual(MockURLProtocol.requestCount, 1)
+        XCTAssertEqual(refreshes.value, 0)
     }
     
     private var unauthorizedResponse: () throws -> (HTTPURLResponse, Data) {
@@ -426,8 +489,7 @@ final class NetworkingControllerTests: XCTestCase {
     
     private func authenticatedController(
         authentications: Counter,
-        intercept: @escaping @Sendable (inout URLRequest) -> Void = { _ in },
-        refreshAuthentication: @escaping @Sendable (URLRequest) -> Bool
+        refreshAuthentication: @escaping @Sendable () -> Bool
     ) -> NetworkingController<TestEndpoint, TestError> {
         NetworkingController(
             urlSession: makeEphemeralSession(),
@@ -438,7 +500,7 @@ final class NetworkingControllerTests: XCTestCase {
                     authentications.increment()
                     return true
                 },
-                intercept: intercept,
+                intercept: { _ in },
                 refreshAuthentication: refreshAuthentication
             )
         )

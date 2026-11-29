@@ -2,14 +2,13 @@ import Foundation
 
 extension NetworkingController {
     internal func makeRequest<T: Decodable & Sendable>(_ endpoint: Endpoint, attempt: Int = .zero, allowsAuthenticationRefresh: Bool = true) async throws(F) -> T {
+        let refreshCount = await authenticationCoordinator.refreshCount
         var status = HttpStatus.undefined
-        var sentRequest: URLRequest?
         
         do {
             var urlRequest = try URLRequest(endpoint)
             
             interceptor?.intercept(&urlRequest)
-            sentRequest = urlRequest
             
             var (data, response) = try await urlSession.data(for: urlRequest)
             status = response.status
@@ -34,7 +33,7 @@ extension NetworkingController {
             
             let error: F = error as? F ?? .unknownError(error.description)
             
-            if allowsAuthenticationRefresh, await reauthenticate(sentRequest, status: status, after: error) {
+            if allowsAuthenticationRefresh, await reauthenticate(endpoint, status: status, sentAt: refreshCount, after: error) {
                 return try await makeRequest(endpoint, attempt: attempt, allowsAuthenticationRefresh: false)
             }
             
@@ -49,24 +48,21 @@ extension NetworkingController {
         }
     }
     
-    internal func authenticateIfNeeded() async throws -> Bool {
-        guard let interceptor, !AuthenticationRefresh.isInProgress else { return true }
-        
-        return try await interceptor.authenticate()
-    }
-    
-    private func reauthenticate(_ request: URLRequest?, status: HttpStatus, after error: F) async -> Bool {
+    private func reauthenticate(_ endpoint: Endpoint, status: HttpStatus, sentAt refreshCount: Int, after error: F) async -> Bool {
         guard status == .unauthorized,
-              let interceptor,
-              let request,
-              !AuthenticationRefresh.isInProgress
+              endpoint.allowsAuthenticationRefresh,
+              let interceptor
         else { return false }
         
-        return await AuthenticationRefresh.$isInProgress.withValue(true) {
-            guard await interceptor.refreshAuthentication(for: request, after: error) else { return false }
-            
+        let isRefreshed = await authenticationCoordinator.refresh(sentAt: refreshCount) {
+            await interceptor.refreshAuthentication(after: error)
+        }
+        
+        if isRefreshed {
             return (try? await interceptor.authenticate()) == true
         }
+        
+        return false
     }
     
     internal func decodedError(_ endpoint: Endpoint, _ data: Data) -> F {
@@ -111,14 +107,13 @@ extension NetworkingController {
     #endif
     
     internal func makeRequest<T: Decodable & Sendable & JsonMapper>(_ endpoint: Endpoint, attempt: Int = .zero, allowsAuthenticationRefresh: Bool = true) async throws(F) -> T {
+        let refreshCount = await authenticationCoordinator.refreshCount
         var status = HttpStatus.undefined
-        var sentRequest: URLRequest?
         
         do {
             var urlRequest = try URLRequest(endpoint)
             
             interceptor?.intercept(&urlRequest)
-            sentRequest = urlRequest
             
             var (data, response) = try await urlSession.data(for: urlRequest)
             status = response.status
@@ -144,7 +139,7 @@ extension NetworkingController {
             
             let error: F = error as? F ?? .unknownError(error.description)
             
-            if allowsAuthenticationRefresh, await reauthenticate(sentRequest, status: status, after: error) {
+            if allowsAuthenticationRefresh, await reauthenticate(endpoint, status: status, sentAt: refreshCount, after: error) {
                 return try await makeRequest(endpoint, attempt: attempt, allowsAuthenticationRefresh: false)
             }
             
@@ -191,9 +186,4 @@ extension NetworkingController {
         }
     }
     #endif
-}
-
-private enum AuthenticationRefresh {
-    /// Whether the interceptor is refreshing authentication in the current task or one of its parent tasks.
-    @TaskLocal static var isInProgress = false
 }

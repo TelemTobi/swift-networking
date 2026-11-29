@@ -5,7 +5,7 @@ struct TestInterceptor: Interceptor {
     var authenticationState: AuthenticationState
     var authenticate: @Sendable () -> Bool
     var intercept: @Sendable (inout URLRequest) -> Void
-    var refreshAuthentication: @Sendable (URLRequest) -> Bool = { _ in false }
+    var refreshAuthentication: @Sendable () -> Bool = { false }
     
     func authenticate() async throws -> Bool {
         authenticate()
@@ -15,7 +15,7 @@ struct TestInterceptor: Interceptor {
         intercept(&request)
     }
     
-    func refreshAuthentication(for request: URLRequest, after error: DecodableError) async -> Bool {
-        refreshAuthentication(request)
+    func refreshAuthentication(after error: DecodableError) async -> Bool {
+        refreshAuthentication()
     }
 }

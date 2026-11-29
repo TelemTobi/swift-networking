@@ -14,15 +14,11 @@ public protocol Interceptor: Sendable {
     /// Refreshes the user's credentials after a request fails with `401 Unauthorized`.
     ///
     /// Return `true` to authenticate again and resend the request once, before any retries.
-    /// If another request already refreshed the credentials this request used, return `true` without refreshing again.
-    /// Requests made inside this method skip ``authenticate()`` and this method, so a 401 from your token endpoint
-    /// is thrown instead of refreshing again. Call your token endpoint from this method, not from `Task.detached`.
+    /// Concurrent 401s share one call through the controller's ``AuthenticationCoordinator``.
     ///
-    /// - Parameters:
-    ///   - request: The request that failed, as it was sent.
-    ///   - error: The error returned for the 401 response.
-    /// - Returns: `true` to resend the request, `false` otherwise.
-    func refreshAuthentication(for request: URLRequest, after error: DecodableError) async -> Bool
+    /// - Parameter error: The error returned for the 401 response.
+    /// - Returns: `true` if the credentials were refreshed, `false` otherwise.
+    func refreshAuthentication(after error: DecodableError) async -> Bool
     
     /// Allows the interceptor to modify the `URLRequest` before it's sent.
     ///
@@ -59,7 +55,7 @@ public protocol Interceptor: Sendable {
 public extension Interceptor {
     var authenticationState: AuthenticationState { .reachable }
     func authenticate() async throws -> Bool { true }
-    func refreshAuthentication(for request: URLRequest, after error: DecodableError) async -> Bool { false }
+    func refreshAuthentication(after error: DecodableError) async -> Bool { false }
     func intercept(_ request: inout URLRequest) {}
     func intercept(_ data: inout Data) {}
     func intercept(_ error: DecodableError) {}

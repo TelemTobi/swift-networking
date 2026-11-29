@@ -164,11 +164,8 @@ class MyInterceptor: Interceptor {
         return true
     }
     
-    func refreshAuthentication(for request: URLRequest, after error: DecodableError) async -> Bool {
-        let isTokenAlreadyRefreshed = request.value(forHTTPHeaderField: "Authorization") != "Bearer \(tokenStore.accessToken)"
-        if isTokenAlreadyRefreshed { return true }
-        
-        return await tokenStore.refresh()
+    func refreshAuthentication(after error: DecodableError) async -> Bool {
+        await tokenStore.refresh()
     }
     
     func intercept(_ request: inout URLRequest) {
@@ -192,7 +189,23 @@ let controller = NetworkingController<MyEndpoint, MyError>(
 )
 ```
 
-When a request fails with `401 Unauthorized`, the controller calls `refreshAuthentication(for:after:)`. If it returns `true`, the controller calls `authenticate()` again and resends the request once, before any retry. Requests that fail at the same time each call `refreshAuthentication(for:after:)`, so skip the refresh when the request's token was already replaced, and share one in-flight refresh in `tokenStore.refresh()`. Requests made inside `refreshAuthentication(for:after:)` skip authentication, so a 401 from your token endpoint is thrown instead of refreshing again. The default implementation returns `false`, which keeps the existing behavior.
+When a request fails with `401 Unauthorized`, the controller calls `refreshAuthentication(after:)`. If it returns `true`, the controller calls `authenticate()` again and resends the request once, before any retry. Concurrent 401s share one refresh, and a request sent before the latest refresh is resent without refreshing again. The default implementation returns `false`, which keeps the existing behavior.
+
+Controllers that use the same credentials should share one `AuthenticationCoordinator`, so a refresh runs once across all of them. Set `allowsAuthenticationRefresh` to `false` on your token refresh endpoint, so its 401 is thrown instead of refreshed:
+
+```swift
+let authenticationCoordinator = AuthenticationCoordinator()
+
+let users = NetworkingController<UserEndpoint, MyError>(
+    interceptor: MyInterceptor(),
+    authenticationCoordinator: authenticationCoordinator
+)
+
+let posts = NetworkingController<PostEndpoint, MyError>(
+    interceptor: MyInterceptor(),
+    authenticationCoordinator: authenticationCoordinator
+)
+```
 
 ### JSON Mapping
 
