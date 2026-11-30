@@ -13,6 +13,7 @@ A Swift package that makes network requests easier and more maintainable in your
 - 🔒 Powerful request & response interception
 - 🗺️ Flexible JSON mapping and response processing
 - 🔁 Retry handling with exponential backoff (opt-in per endpoint)
+- 🔑 Automatic resend after refreshing expired credentials on a 401
 - 🔧 Bring your own `URLSession` for custom configuration, delegates, or mocking
 - 📝 Comprehensive logging for debugging
 - 💪 Full async/await support
@@ -163,9 +164,13 @@ class MyInterceptor: Interceptor {
         return true
     }
     
+    func refreshAuthentication(after error: DecodableError) async -> Bool {
+        await tokenStore.refresh()
+    }
+    
     func intercept(_ request: inout URLRequest) {
         // Add headers, tokens, etc.
-        request.addValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue("Bearer \(tokenStore.accessToken)", forHTTPHeaderField: "Authorization")
     }
     
     func intercept(_ data: inout Data) {
@@ -175,12 +180,30 @@ class MyInterceptor: Interceptor {
     
     func intercept(_ error: DecodableError) {
         // Handle or process errors
-        // Example: refresh token on 401, log errors
+        // Example: log errors
     }
 }
 
 let controller = NetworkingController<MyEndpoint, MyError>(
     interceptor: MyInterceptor()
+)
+```
+
+When a request fails with `401 Unauthorized`, the controller calls `refreshAuthentication(after:)`. If it returns `true`, the controller calls `authenticate()` again and resends the request once, before any retry. Each request refreshes at most once, concurrent 401s share one refresh, and a request sent before the latest refresh is resent without refreshing again. Requests made inside `refreshAuthentication(after:)` still call `authenticate()`, so `authenticate()` must not wait for the refresh. The default implementation returns `false`, which keeps the existing behavior.
+
+Controllers that use the same credentials should share one `AuthenticationCoordinator`, so a refresh runs once across all of them. Set `allowsAuthenticationRefresh` to `false` on your token refresh endpoint, so its 401 is thrown instead of refreshed:
+
+```swift
+let authenticationCoordinator = AuthenticationCoordinator()
+
+let users = NetworkingController<UserEndpoint, MyError>(
+    interceptor: MyInterceptor(),
+    authenticationCoordinator: authenticationCoordinator
+)
+
+let posts = NetworkingController<PostEndpoint, MyError>(
+    interceptor: MyInterceptor(),
+    authenticationCoordinator: authenticationCoordinator
 )
 ```
 

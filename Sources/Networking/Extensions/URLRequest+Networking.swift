@@ -11,7 +11,7 @@ public extension URLRequest {
         }
         
         self.init(url: url)
-        self.httpMethod = endpoint.method.rawValue
+        self.httpMethod = endpoint.method.rawValue.uppercased()
         
         endpoint.headers?.forEach { (key, value) in
             self.setValue(value, forHTTPHeaderField: key)

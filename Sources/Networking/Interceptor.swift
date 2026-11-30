@@ -11,6 +11,16 @@ public protocol Interceptor: Sendable {
     /// - Returns: `true` if authentication is successful, `false` otherwise.
     func authenticate() async throws -> Bool
     
+    /// Refreshes the user's credentials after a request fails with `401 Unauthorized`.
+    ///
+    /// Return `true` to authenticate again and resend the request once, before any retries.
+    /// Called at most once per request. Concurrent 401s share one call through the controller's ``AuthenticationCoordinator``.
+    /// Requests made inside this method still call ``authenticate()``, so ``authenticate()`` must not wait for it.
+    ///
+    /// - Parameter error: The error returned for the 401 response.
+    /// - Returns: `true` if the credentials were refreshed, `false` otherwise.
+    func refreshAuthentication(after error: DecodableError) async -> Bool
+    
     /// Allows the interceptor to modify the `URLRequest` before it's sent.
     ///
     /// This method provides an opportunity to customize the request by adding headers, query parameters,
@@ -37,7 +47,7 @@ public protocol Interceptor: Sendable {
     /// It can be used to:
     /// - Log errors
     /// - Modify error information
-    /// - Trigger error-specific workflows (like authentication refresh on 401 errors)
+    /// - Trigger error-specific workflows
     ///
     /// - Parameter error: The error that occurred during the request.
     func intercept(_ error: DecodableError)
@@ -46,6 +56,7 @@ public protocol Interceptor: Sendable {
 public extension Interceptor {
     var authenticationState: AuthenticationState { .reachable }
     func authenticate() async throws -> Bool { true }
+    func refreshAuthentication(after error: DecodableError) async -> Bool { false }
     func intercept(_ request: inout URLRequest) {}
     func intercept(_ data: inout Data) {}
     func intercept(_ error: DecodableError) {}

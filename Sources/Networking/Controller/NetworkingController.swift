@@ -17,6 +17,8 @@ public final class NetworkingController<E: Endpoint, F: DecodableError>: Sendabl
     
     internal let urlSession: URLSession
     
+    internal let authenticationCoordinator: AuthenticationCoordinator
+    
     internal let loggingQueue = DispatchQueue(label: #function)
     
     /// A networking controller for making requests with features like request interception, environment handling, and error handling.
@@ -27,6 +29,8 @@ public final class NetworkingController<E: Endpoint, F: DecodableError>: Sendabl
     ///   credential storage, or to supply a session delegate.
     ///   - environment: The current environment, either `.live`, `.test`, or `.preview`.
     ///   - interceptor: An optional interceptor to be used with the requests.
+    ///   - authenticationCoordinator: Runs one authentication refresh for concurrent `401 Unauthorized` responses.
+    ///   Pass the same coordinator to every controller that uses the same credentials. Defaults to a new coordinator.
     ///
     /// * **Environment:**
     ///   * **.live:** Makes a real network call to the production API endpoint.
@@ -40,10 +44,16 @@ public final class NetworkingController<E: Endpoint, F: DecodableError>: Sendabl
     ///     * Modify requests before sending
     ///     * Process response data
     ///     * Handle errors
-    public init(urlSession: URLSession = .shared, environment: Networking.Environment = .live, interceptor: Interceptor? = nil) {
+    public init(
+        urlSession: URLSession = .shared,
+        environment: Networking.Environment = .live,
+        interceptor: Interceptor? = nil,
+        authenticationCoordinator: AuthenticationCoordinator = AuthenticationCoordinator()
+    ) {
         self.urlSession = urlSession
         self.environment = environment
         self.interceptor = interceptor
+        self.authenticationCoordinator = authenticationCoordinator
     }
     
     /// Performs a network request using the provided `Endpoint`.

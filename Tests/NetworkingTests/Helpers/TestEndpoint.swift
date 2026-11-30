@@ -11,6 +11,7 @@ struct TestEndpoint: Endpoint {
     var dateEncodingStrategy: JSONEncoder.DateEncodingStrategy
     var dateDecodingStrategy: JSONDecoder.DateDecodingStrategy
     var retryCount: Int = .zero
+    var allowsAuthenticationRefresh: Bool = true
     
     #if DEBUG
     var shouldUseSampleData: Bool = false

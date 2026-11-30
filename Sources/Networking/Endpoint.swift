@@ -67,6 +67,13 @@ public protocol Endpoint: Sendable {
     /// (Default: `.zero`)
     var retryCount: Int { get }
     
+    /// A Boolean value indicating whether a `401 Unauthorized` from this endpoint refreshes authentication.
+    ///
+    /// Set it to `false` for your token refresh endpoint, so its 401 is thrown instead of refreshing again.
+    ///
+    /// (Default: `true`)
+    var allowsAuthenticationRefresh: Bool { get }
+    
     /// A Boolean value indicating whether request and response details should be printed to the console.
     ///
     /// When set to `true`, The following information will be logged upon receiving a response:
@@ -110,6 +117,8 @@ public extension Endpoint {
     var dateEncodingStrategy: JSONEncoder.DateEncodingStrategy { .deferredToDate }
 
     var retryCount: Int { .zero }
+    
+    var allowsAuthenticationRefresh: Bool { true }
     
     var shouldPrintLogs: Bool { Networking.DebugConfiguration.shouldPrintLogs }
     

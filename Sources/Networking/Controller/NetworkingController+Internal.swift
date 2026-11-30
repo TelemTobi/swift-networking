@@ -1,13 +1,17 @@
 import Foundation
 
 extension NetworkingController {
-    internal func makeRequest<T: Decodable & Sendable>(_ endpoint: Endpoint, attempt: Int = .zero) async throws(F) -> T {
+    internal func makeRequest<T: Decodable & Sendable>(_ endpoint: Endpoint, attempt: Int = .zero, shouldRefreshAuthentication: Bool = true) async throws(F) -> T {
+        let refreshCount = await authenticationCoordinator.refreshCount
+        var status = HttpStatus.undefined
+        
         do {
             var urlRequest = try URLRequest(endpoint)
             
             interceptor?.intercept(&urlRequest)
             
             var (data, response) = try await urlSession.data(for: urlRequest)
+            status = response.status
             
             logRequest(endpoint, urlRequest, response, data, attempt)
             
@@ -27,16 +31,38 @@ extension NetworkingController {
         } catch {
             logError(endpoint, error.asNetworkingError, attempt)
             
+            let error: F = error as? F ?? .unknownError(error.description)
+            
+            if shouldRefreshAuthentication, await reauthenticate(endpoint, status: status, sentAt: refreshCount, after: error) {
+                return try await makeRequest(endpoint, attempt: attempt, shouldRefreshAuthentication: false)
+            }
+            
             if attempt < endpoint.retryCount {
                 let backoffDuration = 0.2 * pow(2, Double(attempt))
                 try? await Task.sleep(interval: backoffDuration)
-                return try await makeRequest(endpoint, attempt: attempt + 1)
+                return try await makeRequest(endpoint, attempt: attempt + 1, shouldRefreshAuthentication: shouldRefreshAuthentication && status != .unauthorized)
             }
             
-            let error: F = error as? F ?? .unknownError(error.description)
             interceptor?.intercept(error)
             throw(error)
         }
+    }
+    
+    private func reauthenticate(_ endpoint: Endpoint, status: HttpStatus, sentAt refreshCount: Int, after error: F) async -> Bool {
+        guard status == .unauthorized,
+              endpoint.allowsAuthenticationRefresh,
+              let interceptor
+        else { return false }
+        
+        let isRefreshed = await authenticationCoordinator.refresh(sentAt: refreshCount) {
+            await interceptor.refreshAuthentication(after: error)
+        }
+        
+        if isRefreshed {
+            return (try? await interceptor.authenticate()) == true
+        }
+        
+        return false
     }
     
     internal func decodedError(_ endpoint: Endpoint, _ data: Data) -> F {
@@ -80,13 +106,17 @@ extension NetworkingController {
     }
     #endif
     
-    internal func makeRequest<T: Decodable & Sendable & JsonMapper>(_ endpoint: Endpoint, attempt: Int = .zero) async throws(F) -> T {
+    internal func makeRequest<T: Decodable & Sendable & JsonMapper>(_ endpoint: Endpoint, attempt: Int = .zero, shouldRefreshAuthentication: Bool = true) async throws(F) -> T {
+        let refreshCount = await authenticationCoordinator.refreshCount
+        var status = HttpStatus.undefined
+        
         do {
             var urlRequest = try URLRequest(endpoint)
             
             interceptor?.intercept(&urlRequest)
             
             var (data, response) = try await urlSession.data(for: urlRequest)
+            status = response.status
             
             logRequest(endpoint, urlRequest, response, data, attempt)
 
@@ -107,13 +137,18 @@ extension NetworkingController {
         } catch {
             logError(endpoint, error.asNetworkingError, attempt)
             
+            let error: F = error as? F ?? .unknownError(error.description)
+            
+            if shouldRefreshAuthentication, await reauthenticate(endpoint, status: status, sentAt: refreshCount, after: error) {
+                return try await makeRequest(endpoint, attempt: attempt, shouldRefreshAuthentication: false)
+            }
+            
             if attempt < endpoint.retryCount {
                 let backoffDuration = 0.2 * pow(2, Double(attempt))
                 try? await Task.sleep(interval: backoffDuration)
-                return try await makeRequest(endpoint, attempt: attempt + 1)
+                return try await makeRequest(endpoint, attempt: attempt + 1, shouldRefreshAuthentication: shouldRefreshAuthentication && status != .unauthorized)
             }
             
-            let error: F = error as? F ?? .unknownError(error.description)
             interceptor?.intercept(error)
             throw(error)
         }
