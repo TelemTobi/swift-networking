@@ -189,7 +189,7 @@ let controller = NetworkingController<MyEndpoint, MyError>(
 )
 ```
 
-When a request fails with `401 Unauthorized`, the controller calls `refreshAuthentication(after:)`. If it returns `true`, the controller calls `authenticate()` again and resends the request once, before any retry. A failed refresh isn't asked for again on the next retry, concurrent 401s share one refresh, and a request sent before the latest refresh is resent without refreshing again. Requests made inside `refreshAuthentication(after:)` still call `authenticate()`, so `authenticate()` must not wait for the refresh. The default implementation returns `false`, which keeps the existing behavior.
+When a request fails with `401 Unauthorized`, the controller calls `refreshAuthentication(after:)`. If it returns `true`, the controller calls `authenticate()` again and resends the request once, before any retry. Each request refreshes at most once, concurrent 401s share one refresh, and a request sent before the latest refresh is resent without refreshing again. Requests made inside `refreshAuthentication(after:)` still call `authenticate()`, so `authenticate()` must not wait for the refresh. The default implementation returns `false`, which keeps the existing behavior.
 
 Controllers that use the same credentials should share one `AuthenticationCoordinator`, so a refresh runs once across all of them. Set `allowsAuthenticationRefresh` to `false` on your token refresh endpoint, so its 401 is thrown instead of refreshed:
 

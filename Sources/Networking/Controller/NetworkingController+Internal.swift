@@ -40,7 +40,7 @@ extension NetworkingController {
             if attempt < endpoint.retryCount {
                 let backoffDuration = 0.2 * pow(2, Double(attempt))
                 try? await Task.sleep(interval: backoffDuration)
-                return try await makeRequest(endpoint, attempt: attempt + 1, shouldRefreshAuthentication: status != .unauthorized)
+                return try await makeRequest(endpoint, attempt: attempt + 1, shouldRefreshAuthentication: shouldRefreshAuthentication && status != .unauthorized)
             }
             
             interceptor?.intercept(error)
@@ -146,7 +146,7 @@ extension NetworkingController {
             if attempt < endpoint.retryCount {
                 let backoffDuration = 0.2 * pow(2, Double(attempt))
                 try? await Task.sleep(interval: backoffDuration)
-                return try await makeRequest(endpoint, attempt: attempt + 1, shouldRefreshAuthentication: status != .unauthorized)
+                return try await makeRequest(endpoint, attempt: attempt + 1, shouldRefreshAuthentication: shouldRefreshAuthentication && status != .unauthorized)
             }
             
             interceptor?.intercept(error)

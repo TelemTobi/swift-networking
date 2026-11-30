@@ -319,6 +319,56 @@ final class NetworkingControllerTests: XCTestCase {
         XCTAssertEqual(refreshes.value, 1)
     }
     
+    func testSuccessfulRefreshIsNotAskedAgainAfterServerError() async {
+        MockURLProtocol.requestHandlers = [unauthorizedResponse, { try self.response(status: 500) }, unauthorizedResponse, successResponse]
+        MockURLProtocol.requestCount = 0
+        let refreshes = Counter()
+        
+        var endpoint = testEndpoint
+        endpoint.retryCount = 2
+        
+        let result: Result<TestResponse, TestError> = await authenticatedController(
+            authentications: Counter(),
+            refreshAuthentication: {
+                refreshes.increment()
+                return true
+            }
+        ).request(endpoint)
+        
+        guard case .success = result else {
+            XCTFail("Expected success on the last retry, got \(result)")
+            return
+        }
+        
+        XCTAssertEqual(MockURLProtocol.requestCount, 4)
+        XCTAssertEqual(refreshes.value, 1)
+    }
+    
+    func testFailedRefreshIsNotAskedAgainAfterServerError() async {
+        MockURLProtocol.requestHandlers = [unauthorizedResponse, { try self.response(status: 500) }, unauthorizedResponse]
+        MockURLProtocol.requestCount = 0
+        let refreshes = Counter()
+        
+        var endpoint = testEndpoint
+        endpoint.retryCount = 2
+        
+        let result: Result<TestResponse, TestError> = await authenticatedController(
+            authentications: Counter(),
+            refreshAuthentication: {
+                refreshes.increment()
+                return false
+            }
+        ).request(endpoint)
+        
+        guard case .failure = result else {
+            XCTFail("Expected the 401 to be thrown after exhausting retries, got \(result)")
+            return
+        }
+        
+        XCTAssertEqual(MockURLProtocol.requestCount, 3)
+        XCTAssertEqual(refreshes.value, 1)
+    }
+    
     func testUnauthorizedResendKeepsRetryCount() async {
         MockURLProtocol.requestHandlers = Array(repeating: unauthorizedResponse, count: 4)
         MockURLProtocol.requestCount = 0

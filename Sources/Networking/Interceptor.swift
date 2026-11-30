@@ -14,7 +14,7 @@ public protocol Interceptor: Sendable {
     /// Refreshes the user's credentials after a request fails with `401 Unauthorized`.
     ///
     /// Return `true` to authenticate again and resend the request once, before any retries.
-    /// A failed refresh isn't asked for again on the next retry. Concurrent 401s share one call through the controller's ``AuthenticationCoordinator``.
+    /// Called at most once per request. Concurrent 401s share one call through the controller's ``AuthenticationCoordinator``.
     /// Requests made inside this method still call ``authenticate()``, so ``authenticate()`` must not wait for it.
     ///
     /// - Parameter error: The error returned for the 401 response.
